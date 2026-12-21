@@ -1,0 +1,15 @@
+{
+  "name": "HydraFlow - Water Reminder",
+  "short_name": "HydraFlow",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    {
+      "src": "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4a7.png",
+      "sizes": "72x72",
+      "type": "image/png"
+    }
+  ]
+}

@@ -1,0 +1,1165 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HydraFlow • Hourly Hydration Reminder</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+        rel="stylesheet">
+    <link rel="manifest" href="manifest.json" />
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        aqua: {
+                            50: '#ecfeff',
+                            100: '#cffafe',
+                            200: '#a5f3fc',
+                            300: '#67e8f9',
+                            400: '#22d3ee',
+                            500: '#06b6d4',
+                            600: '#0891b2',
+                            700: '#0e7490',
+                            800: '#155e75',
+                            900: '#164e63',
+                        }
+                    }
+                }
+            }
+        }
+
+        // Register Service Worker
+        let swReg = null;
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js').then((reg) => {
+                swReg = reg;
+            });
+            navigator.serviceWorker.addEventListener('message', (e) => {
+                if (e.data?.type === 'TRIGGER_POPUP') openReminderModal();
+            });
+        }
+
+        // Fire native OS popup (works when browser is minimized)
+        function showDesktopPopup() {
+            if (Notification.permission === 'granted' && swReg) {
+                swReg.showNotification('💧 Time to Hydrate!', {
+                    body: 'Take 15 seconds to drink a glass of water.',
+                    icon: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4a7.png',
+                    requireInteraction: true, // Stays on screen until clicked/dismissed
+                    tag: 'hydraflow-reminder'
+                });
+            }
+        }
+
+        // Unthrottled background timer using an inline Web Worker
+        const workerBlob = new Blob([`
+  let timer;
+  onmessage = (e) => {
+    if (e.data === 'start') {
+      clearInterval(timer);
+      timer = setInterval(() => postMessage('tick'), 1000);
+    } else if (e.data === 'stop') {
+      clearInterval(timer);
+    }
+  };
+`], { type: 'application/javascript' });
+
+        const timerWorker = new Worker(URL.createObjectURL(workerBlob));
+    </script>
+
+    <style>
+        /* Base & Background Styling */
+        body {
+            font-family: 'Inter', sans-serif;
+            background: radial-gradient(circle at 15% 20%, #e0f2fe 0%, transparent 45%),
+                radial-gradient(circle at 85% 80%, #cffafe 0%, transparent 45%),
+                linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* Glassmorphism Cards */
+        .glass-card {
+            background: rgba(255, 255, 255, 0.72);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(255, 255, 255, 0.8);
+            box-shadow: 0 20px 50px -12px rgba(14, 116, 144, 0.12),
+                0 4px 12px -2px rgba(15, 23, 42, 0.04);
+        }
+
+        /* Soft Floating Background Orbs */
+        @keyframes floatOrb {
+
+            0%,
+            100% {
+                transform: translate(0, 0) scale(1);
+            }
+
+            50% {
+                transform: translate(20px, -25px) scale(1.06);
+            }
+        }
+
+        .orb-1 {
+            animation: floatOrb 14s ease-in-out infinite;
+        }
+
+        .orb-2 {
+            animation: floatOrb 18s ease-in-out infinite reverse;
+        }
+
+        /* Progress Card Liquid Wave */
+        @keyframes waveMove {
+            0% {
+                transform: translateX(0);
+            }
+
+            100% {
+                transform: translateX(-50%);
+            }
+        }
+
+        .wave-track {
+            animation: waveMove 5s linear infinite;
+        }
+
+        .wave-track-slow {
+            animation: waveMove 8s linear infinite reverse;
+        }
+
+        /* =========================================================
+           WATER POURING POP-UP MODAL ANIMATIONS (ALIGNED & FLUID)
+           ========================================================= */
+        .modal-backdrop {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .modal-backdrop.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .modal-card {
+            transform: translateY(32px) scale(0.94);
+            opacity: 0;
+            transition: all 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .modal-backdrop.active .modal-card {
+            transform: translateY(0) scale(1);
+            opacity: 1;
+        }
+
+        /* Subtle Bottle Pouring Tilt (Anchored strictly at mouth pivot 116,62) */
+        @keyframes bottlePourTilt {
+
+            0%,
+            100% {
+                transform: translate(116px, 62px) rotate(-56deg);
+            }
+
+            25%,
+            70% {
+                transform: translate(116px, 62px) rotate(-63deg);
+            }
+        }
+
+        .animate-pouring .bottle-group {
+            transform-origin: 0px 0px;
+            animation: bottlePourTilt 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+
+        /* Water draining gently inside the bottle */
+        @keyframes bottleWaterDrain {
+            0% {
+                transform: translateY(0px);
+            }
+
+            72% {
+                transform: translateY(22px);
+            }
+
+            88% {
+                transform: translateY(22px);
+            }
+
+            100% {
+                transform: translateY(0px);
+            }
+        }
+
+        .animate-pouring .bottle-liquid {
+            animation: bottleWaterDrain 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+
+        /* Flowing highlight dashes along the curved Bezier stream */
+        @keyframes streamHighlightFlow {
+            0% {
+                stroke-dashoffset: 36;
+            }
+
+            100% {
+                stroke-dashoffset: 0;
+            }
+        }
+
+        .animate-pouring .stream-highlight {
+            animation: streamHighlightFlow 0.55s linear infinite;
+        }
+
+        /* Subtle pulsing thickness of the water stream */
+        @keyframes streamPulse {
+
+            0%,
+            100% {
+                opacity: 0.94;
+                stroke-width: 1;
+            }
+
+            50% {
+                opacity: 1;
+                stroke-width: 2;
+            }
+        }
+
+        .animate-pouring .stream-body {
+            animation: streamPulse 0.9s ease-in-out infinite;
+        }
+
+        /* Glass Water Level Rising smoothly from empty (181) to ~75% full (122) */
+        @keyframes fillGlass {
+
+            0%,
+            6% {
+                transform: translateY(62px);
+            }
+
+            74% {
+                transform: translateY(0px);
+            }
+
+            88% {
+                transform: translateY(0px);
+            }
+
+            100% {
+                transform: translateY(62px);
+            }
+        }
+
+        .animate-pouring .glass-liquid {
+            animation: fillGlass 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+
+        /* Rippling Horizontal Wave Crest inside the Glass */
+        @keyframes glassWave {
+            0% {
+                transform: translateX(0);
+            }
+
+            100% {
+                transform: translateX(-60px);
+            }
+        }
+
+        .animate-pouring .glass-wave-path {
+            animation: glassWave 1.2s linear infinite;
+        }
+
+        /* Splash Droplets riding right at the impact point (x=134) */
+        @keyframes splashLeft {
+            0% {
+                transform: translate(0, 0) scale(0.4);
+                opacity: 0;
+            }
+
+            20% {
+                opacity: 1;
+            }
+
+            100% {
+                transform: translate(-12px, -16px) scale(0.15);
+                opacity: 0;
+            }
+        }
+
+        @keyframes splashRight {
+            0% {
+                transform: translate(0, 0) scale(0.4);
+                opacity: 0;
+            }
+
+            20% {
+                opacity: 1;
+            }
+
+            100% {
+                transform: translate(13px, -18px) scale(0.15);
+                opacity: 0;
+            }
+        }
+
+        @keyframes splashUp {
+            0% {
+                transform: translate(0, 0) scale(0.5);
+                opacity: 0;
+            }
+
+            25% {
+                opacity: 0.95;
+            }
+
+            100% {
+                transform: translate(-4px, -21px) scale(0.2);
+                opacity: 0;
+            }
+        }
+
+        .animate-pouring .droplet-1 {
+            animation: splashLeft 0.75s ease-out infinite;
+        }
+
+        .animate-pouring .droplet-2 {
+            animation: splashRight 0.85s ease-out infinite 0.25s;
+        }
+
+        .animate-pouring .droplet-3 {
+            animation: splashUp 0.9s ease-out infinite 0.45s;
+        }
+
+        /* Surface Impact Ripple */
+        @keyframes surfaceRipple {
+            0% {
+                rx: 3;
+                ry: 1;
+                opacity: 0.85;
+            }
+
+            100% {
+                rx: 14;
+                ry: 3.2;
+                opacity: 0;
+            }
+        }
+
+        .animate-pouring .impact-ripple {
+            animation: surfaceRipple 0.95s ease-out infinite;
+        }
+
+        /* Rising Bubbles inside the Glass */
+        @keyframes bubbleRise {
+            0% {
+                transform: translateY(0) scale(0.6);
+                opacity: 0;
+            }
+
+            30% {
+                opacity: 0.85;
+            }
+
+            100% {
+                transform: translateY(-48px) scale(1.1);
+                opacity: 0;
+            }
+        }
+
+        .animate-pouring .bubble-1 {
+            animation: bubbleRise 1.9s ease-in infinite 0.2s;
+        }
+
+        .animate-pouring .bubble-2 {
+            animation: bubbleRise 1.6s ease-in infinite 0.8s;
+        }
+
+        .animate-pouring .bubble-3 {
+            animation: bubbleRise 2.2s ease-in infinite 0.4s;
+        }
+
+        .animate-pouring .bubble-4 {
+            animation: bubbleRise 1.7s ease-in infinite 1.2s;
+        }
+
+        /* Celebratory Burst Bubbles */
+        @keyframes burstPop {
+            0% {
+                transform: translate(-50%, -50%) scale(0.3);
+                opacity: 1;
+            }
+
+            100% {
+                transform: translate(var(--tx), var(--ty)) scale(1.2);
+                opacity: 0;
+            }
+        }
+
+        .burst-bubble {
+            position: fixed;
+            border-radius: 9999px;
+            pointer-events: none;
+            z-index: 100;
+            animation: burstPop 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        /* Timer SVG Ring Smooth Transition */
+        .timer-ring-progress {
+            transition: stroke-dashoffset 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* Custom subtle scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: rgba(14, 116, 144, 0.2);
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+
+<body class="text-slate-800 antialiased flex items-center justify-center p-4 sm:p-6 md:p-10 relative">
+
+    <!-- Decorative Floating Orbs -->
+    <div class="orb-1 fixed top-10 left-10 w-64 h-64 bg-cyan-300/30 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="orb-2 fixed bottom-10 right-10 w-80 h-80 bg-sky-300/30 rounded-full blur-3xl pointer-events-none"></div>
+
+    <!-- Main Application Container -->
+    <main class="w-full max-w-4xl relative z-10 space-y-6">
+
+        <!-- Top Header Bar -->
+        <header class="glass-card rounded-3xl px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div
+                    class="w-11 h-11 rounded-2xl bg-gradient-to-br from-cyan-400 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/30">
+                    <!-- Water Drop SVG Icon -->
+                    <svg class="w-6 h-6 text-white" fill="currentColor" viewBox="0 0 24 24">
+                        <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold tracking-tight text-slate-900">HydraFlow</h1>
+                    <p class="text-xs font-medium text-slate-500">Workstation Hydration Companion</p>
+                </div>
+            </div>
+
+            <!-- Controls: Sound & Desktop Notifications -->
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <!-- Mute / Sound Toggle -->
+                <button id="soundToggleBtn" type="button"
+                    class="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/80 hover:bg-white border border-slate-200/80 text-xs font-semibold text-slate-700 transition-all shadow-sm active:scale-95">
+                    <span id="soundIcon">🔔</span>
+                    <span id="soundLabel">Chime On</span>
+                </button>
+
+                <!-- Desktop Notification Toggle -->
+                <button id="notifyToggleBtn" type="button"
+                    class="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/80 hover:bg-white border border-slate-200/80 text-xs font-semibold text-slate-700 transition-all shadow-sm active:scale-95">
+                    <span class="w-2 h-2 rounded-full bg-slate-300" id="notifyDot"></span>
+                    <span id="notifyLabel">Enable OS Alerts</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Dashboard Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+            <!-- Left Column: Live Countdown Timer Card -->
+            <section class="lg:col-span-7 glass-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-900">Next Reminder</h2>
+                        <p class="text-xs text-slate-500" id="timerStatusText">Auto-reminders active</p>
+                    </div>
+                    <span id="statusBadge"
+                        class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        Running
+                    </span>
+                </div>
+
+                <!-- Circular Timer Display -->
+                <div class="relative w-56 h-56 sm:w-64 sm:h-64 mx-auto my-4 flex items-center justify-center">
+                    <svg class="w-full h-full -rotate-90" viewBox="0 0 220 220">
+                        <!-- Background Track -->
+                        <circle cx="110" cy="110" r="96" fill="none" stroke="#e2e8f0" stroke-width="12"
+                            stroke-linecap="round" />
+                        <!-- Progress Arc -->
+                        <circle id="timerRing" class="timer-ring-progress" cx="110" cy="110" r="96" fill="none"
+                            stroke="url(#timerGradient)" stroke-width="12" stroke-linecap="round"
+                            stroke-dasharray="603.18" stroke-dashoffset="0" />
+                        <defs>
+                            <linearGradient id="timerGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                <stop offset="0%" stop-color="#06b6d4" />
+                                <stop offset="100%" stop-color="#2563eb" />
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                    <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
+                        <span class="text-xs font-semibold uppercase tracking-widest text-cyan-600 mb-1">Time
+                            Left</span>
+                        <div id="countdownDisplay"
+                            class="text-5xl sm:text-6xl font-extrabold tracking-tight text-slate-900 tabular-nums">60:00
+                        </div>
+                        <span id="intervalLabel" class="text-xs font-medium text-slate-400 mt-1.5">Interval: 60
+                            min</span>
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="flex flex-wrap items-center justify-center gap-3 mt-4">
+                    <button id="pauseResumeBtn" type="button"
+                        class="px-5 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold shadow-md transition-all active:scale-95 flex items-center gap-2">
+                        <span id="pauseResumeText">Pause Timer</span>
+                    </button>
+                    <button id="resetTimerBtn" type="button"
+                        class="px-4 py-2.5 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-sm font-semibold transition-all active:scale-95">
+                        Reset
+                    </button>
+                    <button id="testPopupBtn" type="button"
+                        class="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold shadow-lg shadow-cyan-500/25 transition-all active:scale-95 flex items-center gap-1.5">
+                        <span>💧</span>
+                        <span>Test Pop-up Now</span>
+                    </button>
+                </div>
+
+                <!-- Interval Presets -->
+                <div class="mt-6 pt-5 border-t border-slate-200/70">
+                    <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3 text-center">Quick
+                        Interval Presets</p>
+                    <div class="grid grid-cols-4 gap-2">
+                        <button data-seconds="900"
+                            class="preset-btn py-2 px-2 rounded-xl text-xs font-semibold bg-white/80 hover:bg-cyan-50 text-slate-700 border border-slate-200/80 transition-all">15
+                            min</button>
+                        <button data-seconds="1800"
+                            class="preset-btn py-2 px-2 rounded-xl text-xs font-semibold bg-white/80 hover:bg-cyan-50 text-slate-700 border border-slate-200/80 transition-all">30
+                            min</button>
+                        <button data-seconds="3600"
+                            class="preset-btn py-2 px-2 rounded-xl text-xs font-semibold bg-cyan-600 text-white border border-cyan-600 shadow-sm transition-all">60
+                            min</button>
+                        <button data-seconds="10"
+                            class="preset-btn py-2 px-2 rounded-xl text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-all">10s
+                            Demo</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Right Column: Daily Hydration Tracker -->
+            <section class="lg:col-span-5 glass-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
+                <div>
+                    <div class="flex items-center justify-between mb-5">
+                        <div>
+                            <h2 class="text-lg font-bold text-slate-900">Daily Hydration</h2>
+                            <p class="text-xs text-slate-500">Goal: <span id="goalDisplay">8</span> glasses (≈ 2.0 L)
+                            </p>
+                        </div>
+                        <button id="goalEditBtn" type="button"
+                            class="text-xs font-semibold text-cyan-600 hover:text-cyan-700 bg-cyan-50 px-3 py-1.5 rounded-xl transition-colors">
+                            Edit Goal
+                        </button>
+                    </div>
+
+                    <!-- Visual Water-Fill Progress Card -->
+                    <div
+                        class="relative w-full h-56 rounded-3xl bg-slate-100/90 border border-white shadow-inner overflow-hidden flex items-center justify-center">
+                        <!-- Rising Water Container -->
+                        <div id="waterProgressFill"
+                            class="absolute bottom-0 left-0 w-full transition-all duration-700 ease-out"
+                            style="height: 25%;">
+                            <!-- Animated SVG Wave Crest (Back) -->
+                            <svg class="absolute -top-6 left-0 w-[200%] h-7 wave-track-slow opacity-50"
+                                viewBox="0 0 800 40" preserveAspectRatio="none">
+                                <path d="M0,20 C150,40 250,0 400,20 C550,40 650,0 800,20 L800,40 L0,40 Z"
+                                    fill="#38bdf8" />
+                            </svg>
+                            <!-- Animated SVG Wave Crest (Front) -->
+                            <svg class="absolute -top-5 left-0 w-[200%] h-6 wave-track" viewBox="0 0 800 40"
+                                preserveAspectRatio="none">
+                                <path d="M0,20 C100,0 300,40 400,20 C500,0 700,40 800,20 L800,40 L0,40 Z"
+                                    fill="#06b6d4" />
+                            </svg>
+                            <!-- Water Body -->
+                            <div class="w-full h-full bg-gradient-to-b from-cyan-500 via-cyan-600 to-blue-700"></div>
+                        </div>
+
+                        <!-- Progress Text Overlay -->
+                        <div class="relative z-10 text-center px-4">
+                            <div
+                                class="inline-flex items-baseline gap-1 bg-white/75 backdrop-blur-md px-5 py-2.5 rounded-2xl shadow-sm border border-white/80">
+                                <span id="glassesCount"
+                                    class="text-4xl font-extrabold text-slate-900 tabular-nums">2</span>
+                                <span class="text-lg font-bold text-slate-400">/ <span id="glassesGoal">8</span></span>
+                            </div>
+                            <p id="hydrationPercent"
+                                class="mt-2 inline-block px-3 py-0.5 rounded-full text-xs font-bold bg-slate-900/75 text-white backdrop-blur-sm">
+                                25% Completed</p>
+                        </div>
+                    </div>
+
+                    <!-- Quick +1 / -1 Controls -->
+                    <div class="grid grid-cols-2 gap-3 mt-5">
+                        <button id="removeGlassBtn" type="button"
+                            class="py-3 px-4 rounded-2xl bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-700 hover:text-rose-600 font-bold text-sm transition-all active:scale-95 flex items-center justify-center gap-2 shadow-sm">
+                            <span>− 1 Glass</span>
+                        </button>
+                        <button id="addGlassBtn" type="button"
+                            class="py-3 px-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm transition-all active:scale-95 flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/25">
+                            <span>+ 1 Glass</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Motivational Tip / Last Drank Timestamp -->
+                <div class="mt-6 p-4 rounded-2xl bg-cyan-50/80 border border-cyan-100 flex items-start gap-3">
+                    <span class="text-xl mt-0.5">✨</span>
+                    <div>
+                        <p id="motivationMsg" class="text-xs font-semibold text-cyan-900 leading-relaxed">Great start!
+                            Steady hydration keeps your focus sharp and energy high.</p>
+                        <p id="lastLoggedText" class="text-[11px] font-medium text-cyan-600 mt-1">Last logged: Not yet
+                            today</p>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- Footer Tip -->
+        <footer class="text-center text-xs text-slate-400 font-medium">
+            Keep this tab open in your browser or pinned while you work • Built with smooth SVG/CSS animations & Web
+            Audio API
+        </footer>
+    </main>
+
+    <!-- =========================================================
+         ANIMATED WATER-POURING POP-UP MODAL
+         ========================================================= -->
+    <div id="reminderModal"
+        class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-sm">
+        <div
+            class="modal-card w-full max-w-md bg-white/95 backdrop-blur-xl rounded-[2rem] shadow-2xl border border-white overflow-hidden">
+
+            <!-- Modal Header -->
+            <div class="px-6 pt-6 pb-2 flex items-center justify-between">
+                <div
+                    class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-50 text-cyan-700 text-xs font-bold">
+                    <span class="w-2 h-2 rounded-full bg-cyan-500 animate-ping"></span>
+                    Time to Hydrate!
+                </div>
+                <button id="dismissTopBtn" type="button" aria-label="Close"
+                    class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors">
+                    ✕
+                </button>
+            </div>
+
+            <!-- High-Craft SVG Water-Pouring Animation Scene -->
+            <div id="pouringScene"
+                class="relative w-full h-60 flex items-center justify-center bg-gradient-to-b from-white via-cyan-50/40 to-sky-50/80 overflow-hidden">
+                <svg class="w-64 h-56" viewBox="0 0 240 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                        <!-- Inner Glass Trapezoid Clip Path -->
+                        <clipPath id="glassClip">
+                            <path d="M105 104 L112.5 178 Q113 181 116 181 L154 181 Q157 181 157.5 178 L165 104 Z" />
+                        </clipPath>
+                        <!-- Inner Bottle Clip Path (in bottle-local coordinates, mouth at 0,0) -->
+                        <clipPath id="bottleClip">
+                            <path
+                                d="M-7 -1 L-7 -12 C-7 -16 -19 -18 -19 -26 L-19 -68 Q-19 -76 -11 -76 L11 -76 Q19 -76 19 -68 L19 -26 C19 -18 7 -16 7 -12 L7 -1 Z" />
+                        </clipPath>
+                        <!-- Water Liquid Gradient -->
+                        <linearGradient id="waterGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop offset="0%" stop-color="#22d3ee" />
+                            <stop offset="55%" stop-color="#06b6d4" />
+                            <stop offset="100%" stop-color="#0284c7" />
+                        </linearGradient>
+                        <!-- Bottle Glass Gradient -->
+                        <linearGradient id="bottleGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.8" />
+                            <stop offset="100%" stop-color="#7dd3fc" stop-opacity="0.4" />
+                        </linearGradient>
+                    </defs>
+
+                    <!-- Soft Shadow Under the Glass -->
+                    <ellipse cx="135" cy="184" rx="31" ry="4.5" fill="#0f172a" fill-opacity="0.09" />
+
+                    <!-- Continuous Curved Water Stream (Originates strictly inside open mouth at 116,60 -> bottom of glass 134,181) -->
+                    <g>
+                        <!-- Tapered Filled Stream Arc -->
+                        <path class="stream-body" d="M112.5 59 Q130 76 130.8 181 L137.2 181 Q138 74 119.5 57 Z"
+                            fill="url(#waterGrad)" stroke="#22d3ee" stroke-opacity="0.35" />
+                        <!-- Animated Flowing White Highlight Streaks -->
+                        <path class="stream-highlight" d="M116 59 Q134 76 134 181" stroke="#ffffff" stroke-width="2"
+                            stroke-linecap="round" stroke-opacity="0.72" stroke-dasharray="10 8" />
+                    </g>
+
+                    <!-- Drinking Glass Water, Wave Crest, Impact Ripples & Splash Droplets -->
+                    <g clip-path="url(#glassClip)">
+                        <g class="glass-liquid">
+                            <!-- Rippling Wave Crest & Water Body (Surface around y=122 at 75% full) -->
+                            <path class="glass-wave-path"
+                                d="M60 122 Q75 117 90 122 T120 122 T150 122 T180 122 T210 122 T240 122 L240 205 L60 205 Z"
+                                fill="url(#waterGrad)" />
+                            <!-- Impact Ripple Ring riding right at x=134 on the surface -->
+                            <ellipse class="impact-ripple" cx="134" cy="122" rx="6" ry="2" stroke="#ffffff"
+                                stroke-width="1.4" fill="none" />
+                            <!-- Rising Bubbles inside the Water -->
+                            <circle class="bubble-1" cx="122" cy="168" r="2.2" fill="white" fill-opacity="0.7" />
+                            <circle class="bubble-2" cx="145" cy="172" r="2.6" fill="white" fill-opacity="0.65" />
+                            <circle class="bubble-3" cx="134" cy="175" r="1.9" fill="white" fill-opacity="0.8" />
+                            <circle class="bubble-4" cx="148" cy="164" r="2" fill="white" fill-opacity="0.65" />
+                        </g>
+                    </g>
+
+                    <!-- Splash Droplets riding above the rising water surface at x=134 -->
+                    <g clip-path="url(#glassClip)">
+                        <g class="glass-liquid">
+                            <circle class="droplet-1" cx="134" cy="121" r="2.5" fill="#22d3ee" />
+                            <circle class="droplet-2" cx="134" cy="121" r="2.2" fill="#0ea5e9" />
+                            <circle class="droplet-3" cx="134" cy="121" r="1.9" fill="#67e8f9" />
+                        </g>
+                    </g>
+
+                    <!-- Drinking Glass Outline & Specular Highlights -->
+                    <path d="M103 102 L111 178 C111.5 181 114 182 117 182 L153 182 C156 182 158.5 181 159 178 L167 102"
+                        stroke="#64748b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"
+                        stroke-opacity="0.38" />
+                    <ellipse cx="135" cy="102" rx="32" ry="4.5" stroke="#64748b" stroke-width="2.2" stroke-opacity="0.3"
+                        fill="white" fill-opacity="0.14" />
+                    <path d="M111 112 L116.5 170" stroke="white" stroke-width="3" stroke-linecap="round"
+                        stroke-opacity="0.72" />
+
+                    <!-- Tilted Water Bottle / Carafe (Open Mouth Strictly at Pivot 116,62) -->
+                    <g class="bottle-group" transform="translate(116, 62) rotate(-58)">
+                        <!-- Water Inside Bottle (Clipped to inner shape, gently drains) -->
+                        <g clip-path="url(#bottleClip)">
+                            <rect class="bottle-liquid" x="-22" y="-58" width="44" height="62" fill="#0ea5e9"
+                                fill-opacity="0.58" />
+                        </g>
+                        <!-- Bottle Body Outline -->
+                        <path
+                            d="M-8 0 L-8 -12 C-8 -16 -20 -18 -20 -26 L-20 -68 Q-20 -77 -11 -77 L11 -77 Q20 -77 20 -68 L20 -26 C20 -18 8 -16 8 -12 L8 0"
+                            fill="url(#bottleGrad)" stroke="#0284c7" stroke-width="2.4" stroke-linejoin="round"
+                            stroke-opacity="0.5" />
+                        <!-- Open Mouth Rim (Clearly Open, No Cap) -->
+                        <ellipse cx="0" cy="0" rx="8.5" ry="3.2" fill="#0284c7" fill-opacity="0.35" stroke="#0284c7"
+                            stroke-width="2" stroke-opacity="0.6" />
+                        <!-- Specular Highlight on Bottle Side -->
+                        <line x1="-13" y1="-28" x2="-13" y2="-66" stroke="white" stroke-width="3" stroke-linecap="round"
+                            stroke-opacity="0.75" />
+                    </g>
+                </svg>
+            </div>
+
+            <!-- Modal Body Text -->
+            <div class="px-6 py-4 text-center">
+                <h3 class="text-2xl font-extrabold text-slate-900 tracking-tight">Drink a glass of water</h3>
+                <p class="text-sm text-slate-500 mt-1.5 leading-relaxed">
+                    You've been focused for a while. Take 15 seconds to refresh your mind and recharge your body.
+                </p>
+            </div>
+
+            <!-- Modal Action Buttons -->
+            <div class="px-6 pb-6 space-y-2.5">
+                <button id="modalDrinkBtn" type="button"
+                    class="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-cyan-500/30 transition-all active:scale-[0.98] flex items-center justify-center gap-2">
+                    <span>💧</span>
+                    <span>I drank water (+1 glass)</span>
+                </button>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <button id="modalSnoozeBtn" type="button"
+                        class="py-2.5 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition-all active:scale-95">
+                        ⏰ Snooze 5 min
+                    </button>
+                    <button id="modalDismissBtn" type="button"
+                        class="py-2.5 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 font-semibold text-xs transition-all active:scale-95">
+                        Dismiss
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================
+         JAVASCRIPT LOGIC (Timer, Hydration State, Audio & Notifications)
+         ========================================================= -->
+    <script>
+        // --- App State ---
+        const state = {
+            intervalSeconds: 3600, // default 60 minutes
+            remainingSeconds: 3600,
+            isRunning: true,
+            timerId: null,
+            glasses: 2,
+            goal: 8,
+            soundEnabled: true,
+            notificationsEnabled: false,
+            lastLogged: null,
+        };
+
+        // Load persisted hydration state from localStorage (if same day)
+        function loadSavedState() {
+            try {
+                const today = new Date().toDateString();
+                const saved = JSON.parse(localStorage.getItem('hydraflow_data'));
+                if (saved && saved.date === today) {
+                    state.glasses = saved.glasses ?? 2;
+                    state.goal = saved.goal ?? 8;
+                    state.lastLogged = saved.lastLogged ?? null;
+                }
+            } catch (e) {
+                console.warn('Could not load saved state:', e);
+            }
+        }
+
+        function saveState() {
+            try {
+                localStorage.setItem('hydraflow_data', JSON.stringify({
+                    date: new Date().toDateString(),
+                    glasses: state.glasses,
+                    goal: state.goal,
+                    lastLogged: state.lastLogged
+                }));
+            } catch (e) {
+                console.warn('Could not save state:', e);
+            }
+        }
+
+        // --- DOM Elements ---
+        const countdownDisplay = document.getElementById('countdownDisplay');
+        const intervalLabel = document.getElementById('intervalLabel');
+        const timerRing = document.getElementById('timerRing');
+        const statusBadge = document.getElementById('statusBadge');
+        const timerStatusText = document.getElementById('timerStatusText');
+        const pauseResumeBtn = document.getElementById('pauseResumeBtn');
+        const pauseResumeText = document.getElementById('pauseResumeText');
+        const resetTimerBtn = document.getElementById('resetTimerBtn');
+        const testPopupBtn = document.getElementById('testPopupBtn');
+        const presetBtns = document.querySelectorAll('.preset-btn');
+
+        const glassesCount = document.getElementById('glassesCount');
+        const glassesGoal = document.getElementById('glassesGoal');
+        const goalDisplay = document.getElementById('goalDisplay');
+        const hydrationPercent = document.getElementById('hydrationPercent');
+        const waterProgressFill = document.getElementById('waterProgressFill');
+        const motivationMsg = document.getElementById('motivationMsg');
+        const lastLoggedText = document.getElementById('lastLoggedText');
+        const addGlassBtn = document.getElementById('addGlassBtn');
+        const removeGlassBtn = document.getElementById('removeGlassBtn');
+        const goalEditBtn = document.getElementById('goalEditBtn');
+
+        const soundToggleBtn = document.getElementById('soundToggleBtn');
+        const soundIcon = document.getElementById('soundIcon');
+        const soundLabel = document.getElementById('soundLabel');
+        const notifyToggleBtn = document.getElementById('notifyToggleBtn');
+        const notifyDot = document.getElementById('notifyDot');
+        const notifyLabel = document.getElementById('notifyLabel');
+
+        const reminderModal = document.getElementById('reminderModal');
+        const pouringScene = document.getElementById('pouringScene');
+        const modalDrinkBtn = document.getElementById('modalDrinkBtn');
+        const modalSnoozeBtn = document.getElementById('modalSnoozeBtn');
+        const modalDismissBtn = document.getElementById('modalDismissBtn');
+        const dismissTopBtn = document.getElementById('dismissTopBtn');
+
+        const RING_CIRCUMFERENCE = 2 * Math.PI * 96; // ~603.18
+
+        // --- Synthesized Water-Drop Chime (Web Audio API) ---
+        function playWaterChime() {
+            if (!state.soundEnabled) return;
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioContext();
+                const now = ctx.currentTime;
+
+                // Two gentle rising water-drop plinks
+                [0, 0.22].forEach((offset, i) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    const startFreq = i === 0 ? 520 : 660;
+                    const endFreq = i === 0 ? 920 : 1180;
+                    osc.frequency.setValueAtTime(startFreq, now + offset);
+                    osc.frequency.exponentialRampToValueAtTime(endFreq, now + offset + 0.14);
+
+                    gain.gain.setValueAtTime(0.001, now + offset);
+                    gain.gain.exponentialRampToValueAtTime(0.18, now + offset + 0.03);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.35);
+
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + offset);
+                    osc.stop(now + offset + 0.36);
+                });
+            } catch (e) {
+                console.warn('Audio playback skipped:', e);
+            }
+        }
+
+        // --- Celebratory Bubble Burst ---
+        function triggerBubbleBurst(x, y) {
+            const colors = ['#22d3ee', '#06b6d4', '#38bdf8', '#7dd3fc', '#bae6fd'];
+            for (let i = 0; i < 18; i++) {
+                const bubble = document.createElement('div');
+                bubble.className = 'burst-bubble';
+                const size = Math.random() * 14 + 6;
+                const angle = (Math.PI * 2 * i) / 18 + (Math.random() - 0.5) * 0.4;
+                const dist = Math.random() * 90 + 45;
+                bubble.style.width = `${size}px`;
+                bubble.style.height = `${size}px`;
+                bubble.style.left = `${x}px`;
+                bubble.style.top = `${y}px`;
+                bubble.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+                bubble.style.setProperty('--tx', `${Math.cos(angle) * dist}px`);
+                bubble.style.setProperty('--ty', `${Math.sin(angle) * dist - 20}px`);
+                document.body.appendChild(bubble);
+                setTimeout(() => bubble.remove(), 950);
+            }
+        }
+
+        // --- Formatting & UI Rendering ---
+        function formatTime(totalSeconds) {
+            const mins = Math.floor(totalSeconds / 60);
+            const secs = totalSeconds % 60;
+            return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        }
+
+        function updateTimerUI() {
+            countdownDisplay.textContent = formatTime(state.remainingSeconds);
+            const progress = state.intervalSeconds > 0
+                ? state.remainingSeconds / state.intervalSeconds
+                : 0;
+            const offset = RING_CIRCUMFERENCE * (1 - progress);
+            timerRing.style.strokeDashoffset = offset;
+
+            if (state.intervalSeconds < 60) {
+                intervalLabel.textContent = `Interval: ${state.intervalSeconds}s demo`;
+            } else {
+                intervalLabel.textContent = `Interval: ${Math.round(state.intervalSeconds / 60)} min`;
+            }
+        }
+
+        function updateHydrationUI() {
+            glassesCount.textContent = state.glasses;
+            glassesGoal.textContent = state.goal;
+            goalDisplay.textContent = state.goal;
+            const pct = Math.min(100, Math.round((state.glasses / state.goal) * 100));
+            hydrationPercent.textContent = `${pct}% Completed`;
+            waterProgressFill.style.height = `${Math.max(4, pct)}%`;
+
+            if (pct >= 100) {
+                motivationMsg.textContent = '🎉 Daily hydration goal crushed! Keep sipping lightly through the evening.';
+            } else if (pct >= 60) {
+                motivationMsg.textContent = 'Awesome momentum! You are more than halfway to your daily goal.';
+            } else if (pct >= 25) {
+                motivationMsg.textContent = 'Great start! Steady hydration keeps your focus sharp and energy high.';
+            } else {
+                motivationMsg.textContent = 'Let’s get flowing! Drink a refreshing glass to kickstart your day.';
+            }
+
+            if (state.lastLogged) {
+                lastLoggedText.textContent = `Last logged: ${state.lastLogged}`;
+            } else {
+                lastLoggedText.textContent = 'Last logged: Not yet today';
+            }
+        }
+
+        function setRunningStatus(running) {
+            state.isRunning = running;
+            if (running) {
+                statusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700';
+                statusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>Running';
+                timerStatusText.textContent = 'Auto-reminders active';
+                pauseResumeText.textContent = 'Pause Timer';
+            } else {
+                statusBadge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700';
+                statusBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Paused';
+                timerStatusText.textContent = 'Timer paused';
+                pauseResumeText.textContent = 'Resume Timer';
+            }
+        }
+
+        // --- Timer Loop ---
+        function startCountdown() {
+            if (state.timerId) clearInterval(state.timerId);
+            state.timerId = setInterval(() => {
+                if (!state.isRunning) return;
+                if (state.remainingSeconds > 0) {
+                    state.remainingSeconds--;
+                    updateTimerUI();
+                } else {
+                    triggerReminderPopup();
+                    state.remainingSeconds = state.intervalSeconds;
+                    updateTimerUI();
+                }
+            }, 1000);
+        }
+
+        // --- Desktop Notification Helper ---
+        function sendOSNotification() {
+            if (state.notificationsEnabled && 'Notification' in window && Notification.permission === 'granted') {
+                try {
+                    new Notification('💧 Time to Drink Water!', {
+                        body: `You've had ${state.glasses}/${state.goal} glasses today. Take a quick sip!`,
+                        icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">💧</text></svg>'
+                    });
+                } catch (e) {
+                    console.warn('Notification error:', e);
+                }
+            }
+        }
+
+        // --- Show / Hide Animated Pop-up Modal ---
+        function triggerReminderPopup() {
+            reminderModal.classList.add('active');
+            pouringScene.classList.remove('animate-pouring');
+            void pouringScene.offsetWidth; // force reflow to restart animation cleanly
+            pouringScene.classList.add('animate-pouring');
+            playWaterChime();
+            sendOSNotification();
+        }
+
+        function closeReminderPopup() {
+            reminderModal.classList.remove('active');
+            pouringScene.classList.remove('animate-pouring');
+        }
+
+        function logGlass(originX = window.innerWidth / 2, originY = window.innerHeight / 2) {
+            state.glasses += 1;
+            const now = new Date();
+            state.lastLogged = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            saveState();
+            updateHydrationUI();
+            triggerBubbleBurst(originX, originY);
+        }
+
+        // --- Event Listeners ---
+        pauseResumeBtn.addEventListener('click', () => {
+            setRunningStatus(!state.isRunning);
+        });
+
+        resetTimerBtn.addEventListener('click', () => {
+            state.remainingSeconds = state.intervalSeconds;
+            updateTimerUI();
+        });
+
+        testPopupBtn.addEventListener('click', () => {
+            triggerReminderPopup();
+        });
+
+        presetBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const seconds = Number(btn.dataset.seconds);
+                state.intervalSeconds = seconds;
+                state.remainingSeconds = seconds;
+                setRunningStatus(true);
+                updateTimerUI();
+
+                // Update active pill styling
+                presetBtns.forEach(b => {
+                    b.className = b.dataset.seconds === '10'
+                        ? 'preset-btn py-2 px-2 rounded-xl text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-all'
+                        : 'preset-btn py-2 px-2 rounded-xl text-xs font-semibold bg-white/80 hover:bg-cyan-50 text-slate-700 border border-slate-200/80 transition-all';
+                });
+                btn.className = 'preset-btn py-2 px-2 rounded-xl text-xs font-semibold bg-cyan-600 text-white border border-cyan-600 shadow-sm transition-all';
+            });
+        });
+
+        addGlassBtn.addEventListener('click', (e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            logGlass(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        });
+
+        removeGlassBtn.addEventListener('click', () => {
+            if (state.glasses > 0) {
+                state.glasses -= 1;
+                saveState();
+                updateHydrationUI();
+            }
+        });
+
+        goalEditBtn.addEventListener('click', () => {
+            const newGoal = prompt('Enter your daily water goal (glasses):', state.goal);
+            const parsed = parseInt(newGoal, 10);
+            if (!isNaN(parsed) && parsed >= 1 && parsed <= 30) {
+                state.goal = parsed;
+                saveState();
+                updateHydrationUI();
+            }
+        });
+
+        soundToggleBtn.addEventListener('click', () => {
+            state.soundEnabled = !state.soundEnabled;
+            soundIcon.textContent = state.soundEnabled ? '🔔' : '🔕';
+            soundLabel.textContent = state.soundEnabled ? 'Chime On' : 'Muted';
+            if (state.soundEnabled) playWaterChime();
+        });
+
+        notifyToggleBtn.addEventListener('click', async () => {
+            if (!('Notification' in window)) {
+                notifyLabel.textContent = 'Not Supported';
+                return;
+            }
+            if (Notification.permission === 'granted') {
+                state.notificationsEnabled = !state.notificationsEnabled;
+            } else {
+                const permission = await Notification.requestPermission();
+                state.notificationsEnabled = permission === 'granted';
+            }
+            if (state.notificationsEnabled) {
+                notifyDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+                notifyLabel.textContent = 'OS Alerts On';
+            } else {
+                notifyDot.className = 'w-2 h-2 rounded-full bg-slate-300';
+                notifyLabel.textContent = 'Enable OS Alerts';
+            }
+        });
+
+        // Modal Actions
+        modalDrinkBtn.addEventListener('click', (e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            logGlass(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            state.remainingSeconds = state.intervalSeconds;
+            setRunningStatus(true);
+            updateTimerUI();
+            closeReminderPopup();
+        });
+
+        modalSnoozeBtn.addEventListener('click', () => {
+            state.remainingSeconds = 300; // 5 minutes
+            setRunningStatus(true);
+            updateTimerUI();
+            closeReminderPopup();
+        });
+
+        modalDismissBtn.addEventListener('click', closeReminderPopup);
+        dismissTopBtn.addEventListener('click', closeReminderPopup);
+
+        // Close modal on backdrop click
+        reminderModal.addEventListener('click', (e) => {
+            if (e.target === reminderModal) closeReminderPopup();
+        });
+
+        // --- Initialize App ---
+        loadSavedState();
+        updateHydrationUI();
+        updateTimerUI();
+        startCountdown();
+    </script>
+</body>
+
+</html>
